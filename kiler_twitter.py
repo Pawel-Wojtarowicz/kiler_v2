@@ -1,64 +1,111 @@
-from bs4 import BeautifulSoup
-from requests import get
-import tweepy
 import os
+from typing import Optional, List
+
+import tweepy
+from bs4 import BeautifulSoup
+from requests import get, RequestException
 from dotenv import load_dotenv
 
-def get_movie_message(url):
-    
-    headers = {
-    "Accept-Language" : "en-US,en;q=0.5",
-    "User-Agent": "Defined",
-    }
-    
-    page = get(url, headers=headers)
-    movie = BeautifulSoup(page.content, 'html.parser')
-    title_tag = movie.find('h1', class_='title', itemprop='name')
-    title = title_tag.get_text(strip=True) if title_tag else "Film"
-    sched_section = movie.find('div', id='show-sched')
-    
-    if not sched_section:
+
+def get_movie_message(url: str) -> Optional[str]:
+    """Scrape movie information from a Teleman page and return a formatted message if airing today."""
+    try:
+        response = get(url, timeout=10)
+        response.raise_for_status()
+    except RequestException as e:
+        print(f"[Error] Failed to fetch {url}: {e}")
         return None
-    table = sched_section.find('table')
+
+    soup = BeautifulSoup(response.content, 'html.parser')
+    title = soup.find('h1', class_='title', itemprop='name')
+    title_text = title.get_text(strip=True) if title else "Film"
+
+    schedule_section = soup.find('div', id='show-sched')
+    if not schedule_section:
+        return None
+
+    table = schedule_section.find('table')
     if not table:
         return None
-    for row in table.find('tbody').find_all('tr'):
-        tds = row.find_all('td')
-        if len(tds) < 3:
+
+    rows = table.find('tbody').find_all('tr', recursive=False)
+    showtimes = []
+
+    for row in rows:
+        cells = row.find_all('td')
+        if len(cells) < 3:
             continue
-        today_text = tds[0].find('div').get_text(strip=True)
-        time = tds[1].find('span').get_text(strip=True)
-        channel = tds[2].find('a').get_text(strip=True)
-        
-        if today_text == "dziś":
-            return f"{title} na {channel}, o godzinie {time}."
-    return None
 
-def authentication(status):
+        date_label = cells[0].find('div')
+        time_span = cells[1].find('span')
+        channel_link = cells[2].find('a')
 
-    api_key_secret = os.getenv('API_KEY_SECRET')
+        if not (date_label and time_span and channel_link):
+            continue
+
+        if date_label.get_text(strip=True) == "dziś":
+            time = time_span.get_text(strip=True)
+            channel = channel_link.get_text(strip=True)
+            showtimes.append(f"{channel}, godz. {time}")
+
+    if not showtimes:
+        return None
+
+    if len(showtimes) == 1:
+        return f"{title_text}: {showtimes[0]}."
+    else:
+        joined = "; ".join(showtimes)
+        return f"{title_text}: {joined}."
+
+
+def authenticate_client() -> tweepy.Client:
+    """Authenticate and return a Tweepy client."""
     api_key = os.getenv('API_KEY')
+    api_key_secret = os.getenv('API_KEY_SECRET')
     access_token = os.getenv('ACCESS_TOKEN')
     access_token_secret = os.getenv('ACCESS_TOKEN_SECRET')
 
-    Client = tweepy.Client(consumer_key=api_key, consumer_secret=api_key_secret, access_token=access_token, access_token_secret=access_token_secret)
-    Client.create_tweet(text=status)
-    print("Message Sent.")
-    
-def send_message():
-    URLS = [
+    if not all([api_key, api_key_secret, access_token, access_token_secret]):
+        raise EnvironmentError("Twitter API credentials are missing in the environment variables.")
+
+    return tweepy.Client(
+        consumer_key=api_key,
+        consumer_secret=api_key_secret,
+        access_token=access_token,
+        access_token_secret=access_token_secret
+    )
+
+
+def post_tweet(status: str) -> None:
+    """Post a tweet with the given status text."""
+    client = authenticate_client()
+    client.create_tweet(text=status)
+    print(f"[Tweet Sent]")
+
+
+def collect_movie_messages(urls: List[str]) -> List[str]:
+    """Fetch messages for all movies and filter valid ones."""
+    messages = [get_movie_message(url) for url in urls]
+    return [msg for msg in messages if msg]
+
+
+def main():
+    load_dotenv()
+
+    urls = [
         'https://www.teleman.pl/tv/Kiler-708394',
         'https://www.teleman.pl/tv/Kiler-Ow-2-Och-182289'
     ]
-    messages = [get_movie_message(url) for url in URLS]
-    filtered = [msg for msg in messages if msg]
-    if not filtered:
-        status = "Dzisiaj nie leci."
-        authentication(status)
+
+    movie_messages = collect_movie_messages(urls)
+
+    if movie_messages:
+        status = "Tak.\n\n" + "\n".join(movie_messages)
     else:
-        status = ("Tak, dzisiaj leci.\n\n" + "\n".join(filtered))
-        authentication(status)
+        status = "Nie."
+
+    post_tweet(status)
+
 
 if __name__ == "__main__":
-    load_dotenv()
-    send_message()
+    main()
