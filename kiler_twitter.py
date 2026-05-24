@@ -94,7 +94,7 @@ def main():
 
     urls = [
         'https://www.teleman.pl/tv/Kiler-708394',
-        'https://www.teleman.pl/tv/Kiler-Ow-2-Och-182289'
+        'https://www.teleman.pl/tv/Kilerow-2-Och-717021'
     ]
 
     movie_messages = collect_movie_messages(urls)
@@ -105,7 +105,7 @@ def main():
         status = "Nie."
 
     post_tweet(status)
-
+    #print(status)
 
 if __name__ == "__main__":
     main()
